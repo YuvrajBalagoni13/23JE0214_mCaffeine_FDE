@@ -703,13 +703,7 @@ function bindEvents() {
   $("btn-refresh-queue").addEventListener("click", openQueue);
   $("btn-cancel-form").addEventListener("click", () => openMyPos());
   $("btn-extract-pdf").addEventListener("click", handleExtractPdf);
-  $("btn-manual-mode").addEventListener("click", () => {
-    formPdfKey = null;
-    formExtractionMethod = "manual";
-    $("f-extraction-method").textContent = "manual";
-    $("f-pdf-status").textContent = "";
-    setExtractBanner("Manual entry mode enabled.", "info");
-  });
+ 
   $("btn-add-line").addEventListener("click", () => {
     formLines.push({ sku: "", description: "", quantity: "", unit_price: "", line_total: "" });
     renderFormLines();
