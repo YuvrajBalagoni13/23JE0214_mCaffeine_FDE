@@ -1,13 +1,15 @@
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 import psycopg
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from auth import get_current_user
+from checks import parse_date, parse_money, validate_po
 from db import get_conn, transaction
+from extraction import extract_po_from_pdf
 from permissions import (
     ensure_can_decide,
     ensure_can_edit,
@@ -16,8 +18,15 @@ from permissions import (
     require_approver,
     require_creator,
 )
+from storage import (
+    create_signed_url,
+    is_valid_staging_key,
+    promote_staged_pdf,
+    upload_staged_pdf,
+)
 
 router = APIRouter(prefix="/api/pos", tags=["pos"])
+MAX_PDF_BYTES = 4 * 1024 * 1024  # Enforce 4 MB limit below Vercel's ~4.5 MB body cap.
 
 
 class LineItemIn(BaseModel):
@@ -49,23 +58,22 @@ class RejectIn(BaseModel):
 def _to_decimal(value: Any, field_name: str) -> Decimal | None:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    try:
-        cleaned = str(value).strip().replace(",", "")
-        return Decimal(cleaned)
-    except (InvalidOperation, ValueError):
+    parsed = parse_money(value)
+    if parsed is None:
         raise HTTPException(status_code=422, detail=f"Invalid number for {field_name}")
+    return parsed
 
 
 def _to_date(value: str | None) -> date | None:
     if value is None or not value.strip():
         return None
-    try:
-        return date.fromisoformat(value.strip())
-    except ValueError:
+    parsed = parse_date(value)
+    if parsed is None:
         raise HTTPException(
             status_code=422,
-            detail="Invalid po_date format; expected YYYY-MM-DD",
+            detail="Invalid po_date format; expected YYYY-MM-DD or DD-MM-YYYY",
         )
+    return parsed
 
 
 def _clean_text(value: str | None) -> str | None:
@@ -94,7 +102,7 @@ def _require_po_number(po_number: str | None) -> str:
     return cleaned
 
 
-def _validate_extraction_method(method: str | None) -> str | None:
+def _validate_extraction_method(method: str | None) -> str:
     cleaned = _clean_text(method)
     if cleaned is None:
         return "manual"
@@ -152,6 +160,67 @@ def _insert_line_items(conn, po_id: int, items: list[LineItemIn]) -> list[dict]:
     return saved
 
 
+@router.post("/extract")
+async def extract_po(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    require_creator(current_user)
+
+    filename = (file.filename or "").lower()
+    content_type = (file.content_type or "").lower()
+    if not filename.endswith(".pdf") and content_type != "application/pdf":
+        raise HTTPException(status_code=422, detail="Only PDF files are accepted")
+
+    # Read at most MAX_PDF_BYTES + 1 so oversized payloads fail without buffering unbounded data.
+    pdf_bytes = await file.read(MAX_PDF_BYTES + 1)
+    if len(pdf_bytes) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF file exceeds the 4 MB limit")
+    if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=422, detail="Uploaded file is not a valid PDF")
+
+    try:
+        extracted = extract_po_from_pdf(pdf_bytes)
+    except Exception:
+        # Corrupt/encrypted PDFs fall back cleanly to manual entry instead of 500.
+        extracted = {
+            "readable": False,
+            "extraction_method": "manual",
+            "message": "PDF could not be read automatically. Please enter details manually.",
+            "fields": {
+                "po_number": None,
+                "po_date": None,
+                "vendor_name": None,
+                "total_amount": None,
+            },
+            "line_items": [],
+        }
+
+    po_number = _clean_text(extracted["fields"].get("po_number"))
+    if po_number:
+        with get_conn() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM purchase_orders WHERE po_number = %s",
+                (po_number,),
+            ).fetchone()
+        if exists:
+            # Reject duplicate PO numbers before uploading to storage.
+            raise HTTPException(status_code=409, detail="PO number already exists")
+
+    pdf_key = upload_staged_pdf(pdf_bytes)
+    checks = validate_po(extracted["fields"], extracted["line_items"], duplicate_exists=False)
+
+    return {
+        "pdf_key": pdf_key,
+        "readable": extracted["readable"],
+        "extraction_method": extracted["extraction_method"],
+        "message": extracted["message"],
+        "fields": extracted["fields"],
+        "line_items": extracted["line_items"],
+        "checks": checks,
+    }
+
+
 @router.post("", status_code=201)
 def create_po(body: POIn, current_user: dict = Depends(get_current_user)):
     require_creator(current_user)
@@ -160,7 +229,10 @@ def create_po(body: POIn, current_user: dict = Depends(get_current_user)):
     vendor_name = _clean_text(body.vendor_name)
     total_amount = _to_decimal(body.total_amount, "total_amount")
     extraction_method = _validate_extraction_method(body.extraction_method)
-    pdf_path = _clean_text(body.pdf_key)
+    pdf_key = _clean_text(body.pdf_key)
+
+    if pdf_key is not None and not is_valid_staging_key(pdf_key):
+        raise HTTPException(status_code=422, detail="Invalid staged PDF reference")
 
     try:
         with transaction() as conn:
@@ -170,7 +242,7 @@ def create_po(body: POIn, current_user: dict = Depends(get_current_user)):
                     po_number, po_date, vendor_name, total_amount,
                     status, created_by, pdf_path, extraction_method
                 )
-                VALUES (%s, %s, %s, %s, 'DRAFT', %s, %s, %s)
+                VALUES (%s, %s, %s, %s, 'DRAFT', %s, NULL, %s)
                 RETURNING *
                 """,
                 (
@@ -179,15 +251,22 @@ def create_po(body: POIn, current_user: dict = Depends(get_current_user)):
                     vendor_name,
                     total_amount,
                     current_user["id"],
-                    pdf_path,
                     extraction_method,
                 ),
             ).fetchone()
             items = _insert_line_items(conn, po["id"], body.line_items)
+            if pdf_key:
+                final_path = promote_staged_pdf(pdf_key, po["id"])
+                po = conn.execute(
+                    "UPDATE purchase_orders SET pdf_path = %s WHERE id = %s RETURNING *",
+                    (final_path, po["id"]),
+                ).fetchone()
     except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=409, detail="PO number already exists")
 
-    return {"po": _serialize_row(po), "line_items": items}
+    po_serialized = _serialize_row(po)
+    checks = validate_po(po_serialized, items)
+    return {"po": po_serialized, "line_items": items, "checks": checks}
 
 
 @router.get("")
@@ -231,9 +310,14 @@ def get_po(po_id: int, current_user: dict = Depends(get_current_user)):
             raise HTTPException(status_code=404, detail="Purchase order not found")
         ensure_can_view(current_user, po)
         items = _fetch_line_items(conn, po_id)
+
+    po_serialized = _serialize_row(po)
+    items_serialized = [_serialize_row(i) for i in items]
+    checks = validate_po(po_serialized, items_serialized)
     return {
-        "po": _serialize_row(po),
-        "line_items": [_serialize_row(i) for i in items],
+        "po": po_serialized,
+        "line_items": items_serialized,
+        "checks": checks,
     }
 
 
@@ -245,7 +329,10 @@ def update_po(po_id: int, body: POIn, current_user: dict = Depends(get_current_u
     vendor_name = _clean_text(body.vendor_name)
     total_amount = _to_decimal(body.total_amount, "total_amount")
     extraction_method = _validate_extraction_method(body.extraction_method)
-    pdf_path = _clean_text(body.pdf_key)
+    pdf_key = _clean_text(body.pdf_key)
+
+    if pdf_key is not None and not is_valid_staging_key(pdf_key):
+        raise HTTPException(status_code=422, detail="Invalid staged PDF reference")
 
     try:
         with transaction() as conn:
@@ -254,6 +341,7 @@ def update_po(po_id: int, body: POIn, current_user: dict = Depends(get_current_u
                 raise HTTPException(status_code=404, detail="Purchase order not found")
             ensure_can_edit(current_user, existing)
 
+            new_pdf_path = promote_staged_pdf(pdf_key, po_id) if pdf_key else None
             updated = conn.execute(
                 """
                 UPDATE purchase_orders
@@ -272,7 +360,7 @@ def update_po(po_id: int, body: POIn, current_user: dict = Depends(get_current_u
                     po_date,
                     vendor_name,
                     total_amount,
-                    pdf_path,
+                    new_pdf_path,
                     extraction_method,
                     po_id,
                 ),
@@ -287,7 +375,9 @@ def update_po(po_id: int, body: POIn, current_user: dict = Depends(get_current_u
     except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=409, detail="PO number already exists")
 
-    return {"po": _serialize_row(updated), "line_items": items}
+    po_serialized = _serialize_row(updated)
+    checks = validate_po(po_serialized, items)
+    return {"po": po_serialized, "line_items": items, "checks": checks}
 
 
 @router.post("/{po_id}/submit")
@@ -299,21 +389,19 @@ def submit_po(po_id: int, current_user: dict = Depends(get_current_user)):
             raise HTTPException(status_code=404, detail="Purchase order not found")
         action = ensure_can_submit(current_user, po)
 
-        missing = {}
-        if not po["po_number"]:
-            missing["po_number"] = "PO number is required"
-        if not po["po_date"]:
-            missing["po_date"] = "PO date is required"
-        if not po["vendor_name"]:
-            missing["vendor_name"] = "Vendor name is required"
-        if po["total_amount"] is None:
-            missing["total_amount"] = "Total amount is required"
-        if missing:
+        items = _fetch_line_items(conn, po_id)
+        po_serialized = _serialize_row(po)
+        items_serialized = [_serialize_row(i) for i in items]
+        checks = validate_po(po_serialized, items_serialized)
+        if not checks["passed"]:
+            # Always enforce server-side checks on submit regardless of client state.
             return JSONResponse(
                 status_code=422,
                 content={
-                    "error": "Required fields are missing before submit",
-                    "field_errors": missing,
+                    "error": "PO checks failed. Fix highlighted fields before submitting.",
+                    "field_errors": checks["field_errors"],
+                    "line_errors": checks["line_errors"],
+                    "checks": checks,
                 },
             )
 
@@ -425,6 +513,21 @@ def reject_po(
             (po_id, current_user["id"], reason),
         )
     return {"po": _serialize_row(updated)}
+
+
+@router.get("/{po_id}/pdf-url")
+def get_po_pdf_url(po_id: int, current_user: dict = Depends(get_current_user)):
+    with get_conn() as conn:
+        po = _fetch_po(conn, po_id)
+        if not po:
+            raise HTTPException(status_code=404, detail="Purchase order not found")
+        ensure_can_view(current_user, po)
+
+    if not po.get("pdf_path"):
+        raise HTTPException(status_code=404, detail="No PDF attached to this purchase order")
+
+    signed_url = create_signed_url(po["pdf_path"], expires_in=300)
+    return {"url": signed_url, "expires_in": 300}
 
 
 @router.get("/{po_id}/history")

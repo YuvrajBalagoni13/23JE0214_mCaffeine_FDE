@@ -186,7 +186,7 @@ echo "PASS [History]: $actions"
 resp=$(curl -s -w "\n%{http_code}" -X POST "${BASE_URL}/api/pos" \
   -H "Authorization: Bearer ${TOK_L1}" \
   -H "Content-Type: application/json" \
-  -d "{\"po_number\":\"${PO_NUM}-L1\",\"po_date\":\"2026-11-15\",\"vendor_name\":\"XYZ\",\"total_amount\":\"100.00\"}")
+  -d "{\"po_number\":\"${PO_NUM}-L1\",\"po_date\":\"2026-11-15\",\"vendor_name\":\"XYZ\",\"total_amount\":\"100.00\",\"line_items\":[{\"sku\":\"S1\",\"description\":\"Test\",\"quantity\":1,\"unit_price\":100,\"line_total\":100}]}")
 code=$(echo "$resp" | tail -n1)
 body=$(echo "$resp" | sed '$d')
 assert_status "201" "$code" "lead1 creates own PO"
@@ -201,5 +201,29 @@ code=$(curl -s -o /tmp/smoke_body.json -w "%{http_code}" -X POST \
   -H "Authorization: Bearer ${TOK_L1}" \
   "${BASE_URL}/api/pos/${L1_PO_ID}/approve")
 assert_status "403" "$code" "lead1 cannot approve own PO"
+
+# 19. PDF extract validation: reject non-PDF (422) and garbled sample_4 -> readable=false
+echo "not a pdf" > /tmp/not_a_pdf.txt
+code=$(curl -s -o /tmp/smoke_body.json -w "%{http_code}" -X POST \
+  -H "Authorization: Bearer ${TOK_C1}" \
+  -F "file=@/tmp/not_a_pdf.txt;type=text/plain" \
+  "${BASE_URL}/api/pos/extract")
+assert_status "422" "$code" "Non-PDF rejected with 422"
+
+if [[ -f "samples/sample_4_garbled.pdf" ]]; then
+  resp=$(curl -s -w "\n%{http_code}" -X POST \
+    -H "Authorization: Bearer ${TOK_C1}" \
+    -F "file=@samples/sample_4_garbled.pdf;type=application/pdf" \
+    "${BASE_URL}/api/pos/extract")
+  code=$(echo "$resp" | tail -n1)
+  body=$(echo "$resp" | sed '$d')
+  assert_status "200" "$code" "Extract garbled sample_4 returns 200"
+  readable=$(echo "$body" | json_field "d['readable']")
+  if [[ "$readable" != "False" ]]; then
+    echo "FAIL [Extract sample_4]: expected readable=False, got $readable"
+    exit 1
+  fi
+  echo "PASS [Extract sample_4]: readable=False with staged pdf_key"
+fi
 
 echo "ALL SMOKE TESTS PASSED"
