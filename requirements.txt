@@ -6,3 +6,4 @@ supabase
 bcrypt
 pdfplumber
 python-multipart
+httpx

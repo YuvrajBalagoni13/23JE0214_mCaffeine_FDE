@@ -106,7 +106,7 @@ def _validate_extraction_method(method: str | None) -> str:
     cleaned = _clean_text(method)
     if cleaned is None:
         return "manual"
-    if cleaned not in ("text_layer", "manual"):
+    if cleaned not in ("text_layer", "manual", "ocr"):
         raise HTTPException(status_code=422, detail="Invalid extraction_method")
     return cleaned
 

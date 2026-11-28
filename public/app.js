@@ -365,6 +365,8 @@ function openPoForm(poData) {
   $("f-pdf-status").textContent = po.pdf_path ? "Original PDF attached" : "No PDF attached";
   if (po.status === "REJECTED" && po.rejection_reason) {
     setExtractBanner(`Update Needed — Rejection reason: ${po.rejection_reason}`, "warn");
+  } else if (formExtractionMethod === "ocr") {
+    setExtractBanner("Read with OCR : review & verify every field", "warn");
   }
   applyCheckErrors(poData.checks);
 }
@@ -492,12 +494,19 @@ async function handleExtractPdf() {
       formLines = [{ sku: "", description: "", quantity: "", unit_price: "", line_total: "" }];
     }
     applyCheckErrors(res.checks);
-    setExtractBanner(
-      res.checks.passed
-        ? "PDF read and all checks passed. Review and submit."
-        : "PDF read, but some checks failed. Fix highlighted fields before submitting.",
-      res.checks.passed ? "success" : "warn"
-    );
+    if (res.extraction_method === "ocr") {
+      const msg = res.checks.passed
+        ? "Read with OCR : review & verify every field"
+        : "Read with OCR : review & verify every field — some checks failed, fix highlighted fields before submitting.";
+      setExtractBanner(msg, "warn");
+    } else {
+      setExtractBanner(
+        res.checks.passed
+          ? "PDF read and all checks passed. Review and submit."
+          : "PDF read, but some checks failed. Fix highlighted fields before submitting.",
+        res.checks.passed ? "success" : "warn"
+      );
+    }
   } catch (err) {
     setExtractBanner(err.message, "error");
   }
@@ -534,7 +543,7 @@ async function openDetail(poId, backView = "my-pos") {
       <div class="detail-item"><div class="label">Vendor</div><div class="val">${esc(po.vendor_name || "—")}</div></div>
       <div class="detail-item"><div class="label">PO Date</div><div class="val">${esc(formatDate(po.po_date))}</div></div>
       <div class="detail-item"><div class="label">PO Total</div><div class="val">${esc(formatMoney(po.total_amount))}</div></div>
-      <div class="detail-item"><div class="label">Extraction Method</div><div class="val">${esc(po.extraction_method || "manual")}</div></div>
+      <div class="detail-item"><div class="label">Extraction Method</div><div class="val">${esc(po.extraction_method === "ocr" ? "ocr — Read with OCR : review & verify every field" : po.extraction_method || "manual")}</div></div>
       <div class="detail-item"><div class="label">Updated</div><div class="val">${esc(formatDateTime(po.updated_at))}</div></div>
     `;
 
