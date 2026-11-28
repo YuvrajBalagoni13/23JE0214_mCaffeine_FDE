@@ -84,6 +84,28 @@ body {
   margin: 60px auto;
 }
 
+.pw-wrap { 
+  position: relative; 
+}
+
+.pw-wrap input { 
+  width: 100%; 
+  padding-right: 3.5rem; 
+  box-sizing: border-box; 
+}
+
+.pw-toggle {
+  position: absolute; 
+  right: 8px; 
+  top: 50%; 
+  transform: translateY(-50%);
+  background: none; 
+  border: 0; 
+  cursor: pointer; 
+  font-size: 0.85rem; 
+  color: #555;
+}
+
 h1, h2, h3 {
   margin: 0 0 12px 0;
 }

@@ -136,6 +136,8 @@ function showLogin() {
   renderTopbar();
   $("login-error").hidden = true;
   $("view-login").hidden = false;
+  $("login-password").type = "password";
+  $("toggle-password").textContent = "Show";
 }
 
 function statusBadgeHtml(status) {
@@ -697,6 +699,14 @@ function bindEvents() {
     }
     showBanner("");
     showLogin();
+  });
+
+  $("toggle-password").addEventListener("click", () => {
+    const input = $("login-password");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    $("toggle-password").textContent = show ? "Hide" : "Show";
+    $("toggle-password").setAttribute("aria-label", show ? "Hide password" : "Show password");
   });
 
   $("btn-new-po").addEventListener("click", () => openPoForm(null));
