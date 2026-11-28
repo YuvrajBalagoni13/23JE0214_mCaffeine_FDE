@@ -1,7 +1,7 @@
 # PO Tracker: 23JE0214 - Yuvraj Ganesh Balagoni
 **Live URL** - https://23-je-0214-m-caffeine-fde.vercel.app\
 **github repo** - https://github.com/YuvrajBalagoni13/23JE0214_mCaffeine_FDE \
-**AI Transcript** - link to file
+**AI Transcript** - https://drive.google.com/drive/folders/1mSJZ1bo9YnsFEfyeRqof8KyYQUfjnqTx?usp=sharing 
 
 So the assignment was to build an internal tool that replaces the inbox & spreadsheet PO (purchase orders) workflow. Where creator uploads a PO pdf. the server reads it & checks the numbers & tells if it is duplicate or not and an approver (never the creator) approves or rejects the submitted PO by a creator.
 
@@ -121,4 +121,3 @@ Every protected route in [routes/po_routes.py](routes/po_routes.py) depends on g
   1. Add a scheduled cleanup job or storage lifecycle rule to delete staging/ objects older than 24 hours.
   3. Add strict Origin header validation / CSRF protection for cookie-authenticated state-changing requests.
   4. Self-hosted OCR microservice: Replace the third-party OCR.space API with a lightweight Dockerized OCR service (such as Tesseract with image preprocessing or RapidOCR for boxed tables) deployed separately from Vercel and called by the backend over HTTP with a timeout and internal auth header. This keeps supplier PO documents within our own infrastructure, removes the 1 MB image/rate limits, and avoids bundling native binaries into Vercel  serverless functions.
-
