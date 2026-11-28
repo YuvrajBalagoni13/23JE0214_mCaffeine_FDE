@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Purchase Order Tracker</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar" id="topbar" hidden>
+    <div class="topbar-inner">
+      <div class="brand">PO Tracker</div>
+      <nav class="nav-tabs" id="nav-tabs"></nav>
+      <div class="user-box">
+        <span id="user-label"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="logout-btn">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="global-banner" class="banner" hidden></div>
+
+    <!-- Login View -->
+    <section id="view-login" class="card login-card" hidden>
+      <h1>Sign in</h1>
+      <p class="muted">Purchase Order tracking &amp; approval workflow</p>
+      <form id="login-form">
+        <label>
+          Username
+          <input type="text" id="login-username" autocomplete="username" required />
+        </label>
+        <label>
+          Password
+          <input type="password" id="login-password" autocomplete="current-password" required />
+        </label>
+        <div id="login-error" class="error-text" hidden></div>
+        <button type="submit" class="btn btn-primary">Login</button>
+      </form>
+    </section>
+
+    <!-- Creator Dashboard -->
+    <section id="view-my-pos" class="card" hidden>
+      <div class="section-head">
+        <h2>My Purchase Orders</h2>
+        <button type="button" class="btn btn-primary" id="btn-new-po">+ New PO</button>
+      </div>
+      <div id="my-pos-empty" class="muted" hidden>No purchase orders yet.</div>
+      <div class="table-wrap">
+        <table id="my-pos-table" hidden>
+          <thead>
+            <tr>
+              <th>PO Number</th>
+              <th>Date</th>
+              <th>Vendor</th>
+              <th class="num">Total</th>
+              <th>Status</th>
+              <th>Notes</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="my-pos-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Approver Queue -->
+    <section id="view-queue" class="card" hidden>
+      <div class="section-head">
+        <h2>Approval Queue</h2>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-queue">Refresh</button>
+      </div>
+      <div id="queue-empty" class="muted" hidden>No submitted purchase orders waiting for review.</div>
+      <div class="table-wrap">
+        <table id="queue-table" hidden>
+          <thead>
+            <tr>
+              <th>PO Number</th>
+              <th>Creator</th>
+              <th>Date</th>
+              <th>Vendor</th>
+              <th class="num">Total</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="queue-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- New / Edit PO Form -->
+    <section id="view-po-form" class="card" hidden>
+      <div class="section-head">
+        <h2 id="form-title">New Purchase Order</h2>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-form">Back</button>
+      </div>
+
+      <div class="upload-box">
+        <div class="upload-row">
+          <div>
+            <strong>Option 1: Upload PO PDF</strong>
+            <span class="muted">(Digital PDF up to 4 MB)</span>
+          </div>
+          <div class="upload-controls">
+            <input type="file" id="pdf-file-input" accept=".pdf,application/pdf" />
+            <button type="button" class="btn btn-secondary" id="btn-extract-pdf">Upload &amp; Read PDF</button>
+          </div>
+        </div>
+        <div class="upload-row">
+          <div>
+            <strong>Option 2: Manual Entry</strong>
+            <span class="muted">Enter or correct fields directly below.</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-manual-mode">Switch to Manual Entry</button>
+        </div>
+      </div>
+
+      <div id="extract-banner" class="banner" hidden></div>
+
+      <form id="po-form">
+        <div class="form-grid">
+          <label>
+            PO Number *
+            <input type="text" id="f-po-number" placeholder="e.g. PO-2026-001" />
+            <span class="field-error" id="err-po_number"></span>
+          </label>
+          <label>
+            PO Date *
+            <input type="date" id="f-po-date" />
+            <span class="field-error" id="err-po_date"></span>
+          </label>
+          <label>
+            Vendor Name *
+            <input type="text" id="f-vendor-name" placeholder="e.g. ABC Industries" />
+            <span class="field-error" id="err-vendor_name"></span>
+          </label>
+          <label>
+            PO Total (INR) *
+            <input type="text" id="f-total-amount" placeholder="e.g. 124500.00" />
+            <span class="field-error" id="err-total_amount"></span>
+          </label>
+        </div>
+
+        <div class="meta-strip">
+          <span>Extraction method: <strong id="f-extraction-method">manual</strong></span>
+          <span id="f-pdf-status" class="muted"></span>
+          <span id="f-math-summary" class="muted"></span>
+        </div>
+
+        <div class="section-head">
+          <h3>Line Items</h3>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-add-line">+ Add Row</button>
+        </div>
+        <div id="err-line_items" class="field-error"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Description</th>
+                <th>Qty *</th>
+                <th>Unit Price *</th>
+                <th>Line Total *</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="form-lines-body"></tbody>
+          </table>
+        </div>
+
+        <div id="form-error" class="error-text" hidden></div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" id="btn-save-draft">Save Draft</button>
+          <button type="button" class="btn btn-primary" id="btn-save-submit">Submit for Approval</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- PO Detail View -->
+    <section id="view-po-detail" class="card" hidden>
+      <div class="section-head">
+        <div>
+          <h2 id="detail-title">PO Detail</h2>
+          <span id="detail-status-badge"></span>
+        </div>
+        <div class="detail-top-actions">
+          <button type="button" class="btn btn-secondary" id="btn-view-pdf">View PDF</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-back">Back</button>
+        </div>
+      </div>
+
+      <div id="detail-pdf-msg" class="error-text" hidden></div>
+
+      <div class="detail-grid" id="detail-summary"></div>
+
+      <div id="detail-decision-box" class="decision-box" hidden></div>
+
+      <h3>Line Items</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>Description</th>
+              <th class="num">Qty</th>
+              <th class="num">Unit Price</th>
+              <th class="num">Line Total</th>
+            </tr>
+          </thead>
+          <tbody id="detail-lines-body"></tbody>
+        </table>
+      </div>
+
+      <div id="detail-creator-actions" class="action-panel" hidden>
+        <button type="button" class="btn btn-secondary" id="btn-detail-edit">Edit PO</button>
+        <button type="button" class="btn btn-primary" id="btn-detail-submit">Submit for Approval</button>
+      </div>
+
+      <div id="detail-approver-actions" class="action-panel" hidden>
+        <div class="decision-inputs">
+          <label>
+            Remark (optional for Approve) / Rejection Reason (required for Reject)
+            <input type="text" id="decision-text" placeholder="Enter approval remark or rejection reason..." />
+          </label>
+          <div id="decision-error" class="error-text" hidden></div>
+        </div>
+        <div class="decision-buttons">
+          <button type="button" class="btn btn-success" id="btn-approve">Approve</button>
+          <button type="button" class="btn btn-danger" id="btn-reject">Reject</button>
+        </div>
+      </div>
+
+      <h3>Action History</h3>
+      <div id="detail-history-empty" class="muted" hidden>No actions recorded yet.</div>
+      <div class="table-wrap">
+        <table id="detail-history-table" hidden>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>Remark</th>
+            </tr>
+          </thead>
+          <tbody id="detail-history-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,8 +1,10 @@
 import logging
+from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from db import get_conn
 from routes.auth_routes import router as auth_router
@@ -69,3 +71,7 @@ def health():
 
 app.include_router(auth_router)
 app.include_router(po_router)
+
+# Serve public/ locally; on Vercel, CDN serves public/ directly with zero-config.
+if Path("public").is_dir():
+    app.mount("/", StaticFiles(directory="public", html=True), name="static")

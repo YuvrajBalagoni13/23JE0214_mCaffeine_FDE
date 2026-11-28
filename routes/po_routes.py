@@ -526,8 +526,8 @@ def get_po_pdf_url(po_id: int, current_user: dict = Depends(get_current_user)):
     if not po.get("pdf_path"):
         raise HTTPException(status_code=404, detail="No PDF attached to this purchase order")
 
-    signed_url = create_signed_url(po["pdf_path"], expires_in=300)
-    return {"url": signed_url, "expires_in": 300}
+    signed_url = create_signed_url(po["pdf_path"], expires_in=60)
+    return {"url": signed_url, "expires_in": 60}
 
 
 @router.get("/{po_id}/history")
